@@ -1,22 +1,28 @@
-const { invoke } = window.__TAURI__.core;
+import { invoke } from "@tauri-apps/api/core";
+import { Database, Enseignant, InitInfo, MailOutcome, Prefs, Visite, peIdOf, visiteLabel } from "./types";
 
-let db = null;
-let workspace = null;
-let missingTemplates = [];
+let db: Database = { version: 0, prefs: { formateur: "", notes: false, marianne: false }, mails: {}, enseignants: [] };
+let workspace: string | null = null;
+let missingTemplates: string[] = [];
 
-const $ = (sel) => document.querySelector(sel);
-const $$ = (sel) => document.querySelectorAll(sel);
+function $<T extends HTMLElement>(sel: string): T {
+  return document.querySelector(sel) as T;
+}
 
-function toast(msg, isError = false) {
+function toast(msg: string, isError = false): void {
   const t = $("#toast");
   t.textContent = msg;
   t.classList.toggle("error", isError);
   t.classList.remove("hidden");
-  clearTimeout(t._timer);
-  t._timer = setTimeout(() => t.classList.add("hidden"), isError ? 6000 : 3000);
+  clearTimeout((t as Toast & { _timer?: number })._timer);
+  (t as Toast & { _timer?: number })._timer = window.setTimeout(() => t.classList.add("hidden"), isError ? 6000 : 3000);
 }
 
-async function run(promise) {
+interface Toast extends HTMLElement {
+  _timer?: number;
+}
+
+async function run<T>(promise: Promise<T>): Promise<T> {
   try {
     return await promise;
   } catch (e) {
@@ -25,20 +31,20 @@ async function run(promise) {
   }
 }
 
-function isoToFr(iso) {
+function isoToFr(iso: string): string {
   if (!iso) return "";
   const [a, m, j] = iso.split("-");
   return `${j}/${m}/${a}`;
 }
 
-function frToIso(fr) {
+function frToIso(fr: string): string {
   if (!fr) return "";
   const p = fr.split("/");
   if (p.length !== 3) return "";
   return `${p[2].padStart(4, "0")}-${p[1]}-${p[0]}`;
 }
 
-function nextNumero(pe) {
+function nextNumero(pe: Enseignant): string {
   let max = 0;
   for (const v of pe.visites) {
     const n = parseInt(v.numero, 10);
@@ -47,25 +53,18 @@ function nextNumero(pe) {
   return String(max + 1);
 }
 
-function peIdOf(pe) {
-  return `${pe.nom}_${pe.prenom}`.replace(/ /g, "_");
-}
-
-function visiteLabel(v) {
-  if (v.kind === "rdv") return "RDV péda";
-  if (v.kind === "pp") return "PP";
-  if (v.kind === "pi") return "PI";
-  return "visite " + v.numero;
-}
-
-function visiteInfo(v) {
+function visiteInfo(v: Visite): string {
   const bits = [v.ecole, v.classe].filter((b) => b && b !== "__RDV__");
   const axes = [v.axe1, v.axe2].filter((b) => b);
   return `    École : ${bits[0] || "-"}\n    Classe : ${bits[1] || "-"}\n` +
     (axes.length ? `    Axe 1 : ${axes[0]}\n` + (axes[1] ? `    Axe 2 : ${axes[1]}` : "") : "");
 }
 
-function render() {
+function escapeHtml(s: unknown): string {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+}
+
+function render(): void {
   if (!workspace) {
     $("#onboarding").classList.remove("hidden");
     $("#app").classList.add("hidden");
@@ -91,17 +90,12 @@ function render() {
   const circos = [...new Set(db.enseignants.map((e) => e.circo).filter(Boolean))].sort();
   $("#circo-list").innerHTML = circos.map((c) => `<option value="${escapeHtml(c)}">`).join("");
 
-  for (const pe of db.enseignants) {
-    cards.appendChild(renderCard(pe));
-  }
+  db.enseignants.forEach((pe, idx) => {
+    cards.appendChild(renderCard(pe, idx));
+  });
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
-
-function renderCard(pe) {
-  const idx = db.enseignants.indexOf(pe);
+function renderCard(pe: Enseignant, idx: number): HTMLElement {
   const el = document.createElement("section");
   el.className = "card";
   el.innerHTML = `
@@ -110,8 +104,8 @@ function renderCard(pe) {
       <span class="circo">${escapeHtml(pe.circo)}</span>
     </div>
     <div class="days">
-      <span>${escapeHtml(pe.jour(0))}</span><span>${escapeHtml(pe.jour(1))}</span>
-      <span>${escapeHtml(pe.jour(2))}</span><span>${escapeHtml(pe.jour(3))}</span>
+      <span>${escapeHtml(pe.jours[0] ?? "")}</span><span>${escapeHtml(pe.jours[1] ?? "")}</span>
+      <span>${escapeHtml(pe.jours[2] ?? "")}</span><span>${escapeHtml(pe.jours[3] ?? "")}</span>
     </div>
     <div class="notes-wrap">
       <textarea data-notes="${idx}" rows="2" placeholder="Commentaires…"></textarea>
@@ -124,7 +118,7 @@ function renderCard(pe) {
       <button class="small" data-act="pe-delete" data-i="${idx}">Supprimer</button>
     </div>`;
 
-  const visites = el.querySelector(".visites");
+  const visites = el.querySelector(".visites") as HTMLElement;
   pe.visites.forEach((v, vi) => {
     const row = document.createElement("div");
     row.className = "visite-row";
@@ -135,20 +129,20 @@ function renderCard(pe) {
       </span>
       ${v.cr_envoye ? '<span class="sent">✓ CR envoyé</span>' : ""}
       <span class="vbtns">
-        ${canOpen && db.prefs.notes ? '<button class="small" data-act="v-notes" data-i="' + idx + '" data-v="' + vi + '" title="Ouvrir le document de prise de notes">Notes</button>' : ""}
+        ${canOpen && db.prefs.notes ? `<button class="small" data-act="v-notes" data-i="${idx}" data-v="${vi}" title="Ouvrir le document de prise de notes">Notes</button>` : ""}
         <button class="small" data-act="v-cr" data-i="${idx}" data-v="${vi}" title="Ouvrir le compte-rendu modifiable">CR</button>
         <button class="small" data-act="v-pdf" data-i="${idx}" data-v="${vi}" title="Ouvrir le compte-rendu PDF">PDF</button>
-        ${canOpen ? '<button class="small" data-act="v-mail" data-i="' + idx + '" data-v="' + vi + '" title="Préparer le mail pour envoyer le CR de visite">✉' + (v.cr_envoye ? "↻" : "") + "</button>" : ""}
+        ${canOpen ? `<button class="small" data-act="v-mail" data-i="${idx}" data-v="${vi}" title="Préparer le mail pour envoyer le CR de visite">✉${v.cr_envoye ? "↻" : ""}</button>` : ""}
         <button class="small" data-act="v-edit" data-i="${idx}" data-v="${vi}" title="Modifier la visite">✎</button>
         <button class="small" data-act="v-delete" data-i="${idx}" data-v="${vi}" title="Supprimer la visite">✕</button>
       </span>`;
     visites.appendChild(row);
   });
 
-  const notes = el.querySelector("textarea[data-notes]");
+  const notes = el.querySelector("textarea[data-notes]") as HTMLTextAreaElement;
   notes.value = pe.notes.startsWith("infos : ") ? pe.notes.slice(8) : pe.notes;
   notes.addEventListener("change", async () => {
-    await run(invoke("pe_set_notes", { id: pe.id(), notes: "infos : " + notes.value }));
+    await run(invoke("pe_set_notes", { id: peIdOf(pe), notes: "infos : " + notes.value }));
     db.enseignants[idx].notes = "infos : " + notes.value;
     toast("Commentaire enregistré");
   });
@@ -156,58 +150,75 @@ function renderCard(pe) {
   return el;
 }
 
-async function refreshFromDb() {
-  db = await invoke("get_db");
+async function refreshFromDb(): Promise<void> {
+  db = await invoke<Database>("get_db");
   render();
 }
 
-function confirmDlg(title, text) {
+function confirmDlg(title: string, text: string): Promise<boolean> {
   return new Promise((resolve) => {
     $("#confirm-title").textContent = title;
     $("#confirm-text").textContent = text;
-    const dlg = $("#dlg-confirm");
+    const dlg = $("#dlg-confirm") as HTMLDialogElement;
     const yes = $("#confirm-yes");
-    const clone = yes.cloneNode(true);
+    const clone = yes.cloneNode(true) as HTMLElement;
     yes.replaceWith(clone);
     clone.addEventListener("click", () => resolve(true), { once: true });
     dlg.addEventListener("close", () => resolve(false), { once: true });
     dlg.showModal();
-    dlg.querySelector(".cancel").onclick = () => dlg.close();
+    dlg.querySelector(".cancel")!.addEventListener("click", () => dlg.close());
   });
 }
 
-function openPeForm(pe, id) {
+function openPeForm(pe: Enseignant | null, id: string): void {
   $("#pe-title").textContent = pe ? "Modifier un enseignant" : "Ajouter un enseignant";
   $("#pe-submit").textContent = pe ? "Modifier" : "Ajouter";
-  $("#pe-id").value = pe ? id : "";
-  $("#pe-nom").value = pe ? pe.nom : "";
-  $("#pe-prenom").value = pe ? pe.prenom : "";
-  $("#pe-m").checked = pe ? pe.genre === "M." : false;
-  $("#pe-mme").checked = pe ? pe.genre !== "M." : true;
-  $("#pe-statut").value = pe ? pe.statut : "T1";
-  $("#pe-mail").value = pe ? pe.mail : "";
-  $("#pe-circo").value = pe ? pe.circo : "";
-  $("#pe-lundi").value = pe ? pe.jour(0) : "";
-  $("#pe-mardi").value = pe ? pe.jour(1) : "";
-  $("#pe-jeudi").value = pe ? pe.jour(2) : "";
-  $("#pe-vendredi").value = pe ? pe.jour(3) : "";
-  $("#pe-notes").value = pe ? (pe.notes.startsWith("infos : ") ? pe.notes.slice(8) : pe.notes) : "";
+  ($("#pe-id") as HTMLInputElement).value = pe ? id : "";
+  ($("#pe-nom") as HTMLInputElement).value = pe ? pe.nom : "";
+  ($("#pe-prenom") as HTMLInputElement).value = pe ? pe.prenom : "";
+  ($("#pe-m") as HTMLInputElement).checked = pe ? pe.genre === "M." : false;
+  ($("#pe-mme") as HTMLInputElement).checked = pe ? pe.genre !== "M." : true;
+  ($("#pe-statut") as HTMLSelectElement).value = pe ? pe.statut : "T1";
+  ($("#pe-mail") as HTMLInputElement).value = pe ? pe.mail : "";
+  ($("#pe-circo") as HTMLInputElement).value = pe ? pe.circo : "";
+  ($("#pe-lundi") as HTMLInputElement).value = pe ? (pe.jours[0] ?? "") : "";
+  ($("#pe-mardi") as HTMLInputElement).value = pe ? (pe.jours[1] ?? "") : "";
+  ($("#pe-jeudi") as HTMLInputElement).value = pe ? (pe.jours[2] ?? "") : "";
+  ($("#pe-vendredi") as HTMLInputElement).value = pe ? (pe.jours[3] ?? "") : "";
+  ($("#pe-notes") as HTMLTextAreaElement).value = pe ? (pe.notes.startsWith("infos : ") ? pe.notes.slice(8) : pe.notes) : "";
   $("#pe-error").classList.add("hidden");
-  $("#dlg-pe").showModal();
-  $("#dlg-pe .cancel").onclick = () => $("#dlg-pe").close();
+  ($("#dlg-pe") as HTMLDialogElement).showModal();
+  $("#dlg-pe .cancel").addEventListener("click", () => ($("#dlg-pe") as HTMLDialogElement).close());
 }
 
-async function submitPe(e) {
+interface PeForm {
+  nom: string;
+  prenom: string;
+  genre: string;
+  statut: string;
+  mail: string;
+  circo: string;
+  jours: string[];
+  notes: string;
+  visites: Visite[];
+}
+
+async function submitPe(e: Event): Promise<void> {
   e.preventDefault();
-  const pe = {
-    nom: $("#pe-nom").value,
-    prenom: $("#pe-prenom").value,
-    genre: $("#pe-m").checked ? "M." : "Mme",
-    statut: $("#pe-statut").value,
-    mail: $("#pe-mail").value.trim(),
-    circo: $("#pe-circo").value.trim(),
-    jours: [$("#pe-lundi").value, $("#pe-mardi").value, $("#pe-jeudi").value, $("#pe-vendredi").value],
-    notes: "infos : " + $("#pe-notes").value,
+  const pe: PeForm = {
+    nom: ($("#pe-nom") as HTMLInputElement).value,
+    prenom: ($("#pe-prenom") as HTMLInputElement).value,
+    genre: ($("#pe-m") as HTMLInputElement).checked ? "M." : "Mme",
+    statut: ($("#pe-statut") as HTMLSelectElement).value,
+    mail: (($("#pe-mail") as HTMLInputElement).value || "").trim(),
+    circo: (($("#pe-circo") as HTMLInputElement).value || "").trim(),
+    jours: [
+      ($("#pe-lundi") as HTMLInputElement).value,
+      ($("#pe-mardi") as HTMLInputElement).value,
+      ($("#pe-jeudi") as HTMLInputElement).value,
+      ($("#pe-vendredi") as HTMLInputElement).value,
+    ],
+    notes: "infos : " + ($("#pe-notes") as HTMLTextAreaElement).value,
     visites: [],
   };
   if (!pe.nom.trim() || !pe.prenom.trim() || !pe.mail || !pe.circo) {
@@ -215,7 +226,7 @@ async function submitPe(e) {
     $("#pe-error").classList.remove("hidden");
     return;
   }
-  const id = $("#pe-id").value;
+  const id = ($("#pe-id") as HTMLInputElement).value;
   if (id) {
     const idx = db.enseignants.findIndex((x) => peIdOf(x) === id);
     if (idx >= 0) pe.visites = db.enseignants[idx].visites;
@@ -223,36 +234,36 @@ async function submitPe(e) {
   } else {
     await run(invoke("pe_add", { pe }));
   }
-  $("#dlg-pe").close();
+  ($("#dlg-pe") as HTMLDialogElement).close();
   await refreshFromDb();
 }
 
-function openVisiteForm(peIdx, vIdx) {
+function openVisiteForm(peIdx: number, vIdx: number): void {
   const pe = db.enseignants[peIdx];
   const edit = vIdx !== undefined && vIdx >= 0;
-  const v = edit ? pe.visites[vIdx] : null;
+  const v: Visite | null = edit ? pe.visites[vIdx] : null;
   $("#visite-title").textContent = edit ? "Modifier une visite" : "Nouvelle visite";
-  $("#visite-pe").value = peIdx;
-  $("#visite-index").value = edit ? vIdx : -1;
-  $("#visite-kind").value = v ? v.kind : "visite";
-  $("#visite-kind").disabled = edit;
-  $("#visite-numero").value = v ? (v.kind === "visite" ? v.numero : "") : nextNumero(pe);
-  $("#visite-date").value = v ? frToIso(v.date) : new Date().toISOString().slice(0, 10);
-  $("#visite-ecole").value = v ? v.ecole : "";
-  $("#visite-classe").value = v ? v.classe : "";
-  $("#visite-axe1").value = v ? v.axe1 : "";
-  $("#visite-axe2").value = v ? v.axe2 : "";
-  $("#visite-open-notes").checked = db.prefs.notes;
-  $("#visite-open-cr").checked = !db.prefs.notes;
+  ($("#visite-pe") as HTMLInputElement).value = String(peIdx);
+  ($("#visite-index") as HTMLInputElement).value = String(edit ? vIdx : -1);
+  ($("#visite-kind") as HTMLSelectElement).value = v ? v.kind : "visite";
+  ($("#visite-kind") as HTMLSelectElement).disabled = edit;
+  ($("#visite-numero") as HTMLInputElement).value = v ? (v.kind === "visite" ? v.numero : "") : nextNumero(pe);
+  ($("#visite-date") as HTMLInputElement).value = v ? frToIso(v.date) : new Date().toISOString().slice(0, 10);
+  ($("#visite-ecole") as HTMLInputElement).value = v ? v.ecole : "";
+  ($("#visite-classe") as HTMLInputElement).value = v ? v.classe : "";
+  ($("#visite-axe1") as HTMLInputElement).value = v ? v.axe1 : "";
+  ($("#visite-axe2") as HTMLInputElement).value = v ? v.axe2 : "";
+  ($("#visite-open-notes") as HTMLInputElement).checked = db.prefs.notes;
+  ($("#visite-open-cr") as HTMLInputElement).checked = !db.prefs.notes;
   $("#visite-error").classList.add("hidden");
   visiteKindChanged();
-  $("#dlg-visite").showModal();
-  $("#dlg-visite .cancel").onclick = () => $("#dlg-visite").close();
+  ($("#dlg-visite") as HTMLDialogElement).showModal();
+  $("#dlg-visite .cancel").addEventListener("click", () => ($("#dlg-visite") as HTMLDialogElement).close());
 }
 
-function visiteKindChanged() {
-  const kind = $("#visite-kind").value;
-  const edit = $("#visite-index").value !== "-1";
+function visiteKindChanged(): void {
+  const kind = ($("#visite-kind") as HTMLSelectElement).value;
+  const edit = ($("#visite-index") as HTMLInputElement).value !== "-1";
   const isVisite = kind === "visite";
   const isRdv = kind === "rdv";
   $("#visite-numero-label").style.display = isVisite ? "" : "none";
@@ -264,19 +275,19 @@ function visiteKindChanged() {
   $("#visite-open").style.display = isVisite && !edit ? "" : "none";
 }
 
-async function submitVisite(e) {
+async function submitVisite(e: Event): Promise<void> {
   e.preventDefault();
-  const peIdx = parseInt($("#visite-pe").value, 10);
-  const vIdx = parseInt($("#visite-index").value, 10);
-  const kind = $("#visite-kind").value;
-  const v = {
+  const peIdx = parseInt(($("#visite-pe") as HTMLInputElement).value, 10);
+  const vIdx = parseInt(($("#visite-index") as HTMLInputElement).value, 10);
+  const kind = ($("#visite-kind") as HTMLSelectElement).value as Visite["kind"];
+  const v: Visite = {
     kind,
-    numero: kind === "visite" ? $("#visite-numero").value : "",
-    date: isoToFr($("#visite-date").value),
-    ecole: kind === "rdv" ? "" : $("#visite-ecole").value,
-    classe: kind === "rdv" ? "" : $("#visite-classe").value,
-    axe1: $("#visite-axe1").value,
-    axe2: kind === "rdv" ? $("#visite-axe2").value : "",
+    numero: kind === "visite" ? ($("#visite-numero") as HTMLInputElement).value : "",
+    date: isoToFr(($("#visite-date") as HTMLInputElement).value),
+    ecole: kind === "rdv" ? "" : ($("#visite-ecole") as HTMLInputElement).value,
+    classe: kind === "rdv" ? "" : ($("#visite-classe") as HTMLInputElement).value,
+    axe1: ($("#visite-axe1") as HTMLInputElement).value,
+    axe2: kind === "rdv" ? ($("#visite-axe2") as HTMLInputElement).value : "",
     axe3: "",
     axe4: "",
     cr_envoye: false,
@@ -294,98 +305,101 @@ async function submitVisite(e) {
   const pe = db.enseignants[peIdx];
   if (vIdx >= 0) {
     v.cr_envoye = pe.visites[vIdx].cr_envoye;
-    await run(invoke("visite_edit", { peId: pe.id(), index: vIdx, visite: v }));
+    await run(invoke("visite_edit", { peId: peIdOf(pe), index: vIdx, visite: v }));
   } else {
-    const created = await run(invoke("visite_add", { peId: pe.id(), visite: v }));
+    const created = await run(invoke<string[]>("visite_add", { peId: peIdOf(pe), visite: v }));
     for (const p of created) {
-      if (($("#visite-open-notes").checked && p.endsWith("_NOTES.odp")) ||
-          ($("#visite-open-cr").checked && p.endsWith("_CR.odt"))) {
+      if ((($("#visite-open-notes") as HTMLInputElement).checked && p.endsWith("_NOTES.odp")) ||
+          (($("#visite-open-cr") as HTMLInputElement).checked && p.endsWith("_CR.odt"))) {
         await invoke("open_path", { path: p });
       }
     }
   }
-  $("#dlg-visite").close();
+  ($("#dlg-visite") as HTMLDialogElement).close();
   await refreshFromDb();
 }
 
-async function sendMail(peIdx, vIdx, kind, force = false) {
+async function sendMail(peIdx: number, vIdx: number, kind: "cr" | "annonce", force = false): Promise<void> {
   const pe = db.enseignants[peIdx];
-  const res = await run(invoke("prepare_mail", {
-    peId: pe.id(),
+  const res = await run<MailOutcome>(invoke("prepare_mail", {
+    peId: peIdOf(pe),
     index: vIdx,
     kind,
     force,
   }));
   if (res.status === "pdf_outdated") {
     $("#pdf-path").textContent = res.pdf_path || "";
-    const dlg = $("#dlg-pdf");
-    $("#pdf-open").onclick = async () => {
-      await invoke("open_path", { path: res.pdf_path });
-    };
-    $("#pdf-cancel").onclick = () => dlg.close();
-    dlg.addEventListener("close", () => {}, { once: true });
-    dlg.querySelector("#pdf-force").onclick = async (e) => {
+    const dlg = $("#dlg-pdf") as HTMLDialogElement;
+    $("#pdf-open").addEventListener("click", async () => {
+      if (res.pdf_path) await invoke("open_path", { path: res.pdf_path });
+    });
+    $("#pdf-cancel").addEventListener("click", () => dlg.close());
+    dlg.querySelector("#pdf-force")!.addEventListener("click", async (e) => {
       e.preventDefault();
       dlg.close();
       await sendMail(peIdx, vIdx, kind, true);
-    };
+    });
     dlg.showModal();
     return;
   }
   for (const w of res.warnings) toast(w, true);
   if (kind === "cr" && vIdx >= 0) {
-    await run(invoke("mark_cr_sent", { peId: pe.id(), index: vIdx }));
+    await run(invoke("mark_cr_sent", { peId: peIdOf(pe), index: vIdx }));
     await refreshFromDb();
   }
   toast("Mail préparé dans Thunderbird");
 }
 
-async function openVisiteFile(peIdx, vIdx, kind) {
+async function openVisiteFile(peIdx: number, vIdx: number, kind: "notes" | "cr" | "pdf"): Promise<void> {
   const pe = db.enseignants[peIdx];
-  const path = await run(invoke("visite_file", { peId: pe.id(), index: vIdx, kind }));
+  const path = await run<string>(invoke("visite_file", { peId: peIdOf(pe), index: vIdx, kind }));
   await invoke("open_path", { path });
 }
 
-function openSettings() {
-  $("#set-formateur").value = db.prefs.formateur;
-  $("#set-notes").checked = db.prefs.notes;
+function loadMailTemplate(): void {
+  const key = ($("#set-mail-select") as HTMLSelectElement).value;
+  ($("#set-mail-body") as HTMLTextAreaElement).value = db.mails[key] || "";
+}
+
+function openSettings(): void {
+  ($("#set-formateur") as HTMLInputElement).value = db.prefs.formateur;
+  ($("#set-notes") as HTMLInputElement).checked = db.prefs.notes;
   loadMailTemplate();
-  $("#dlg-settings").showModal();
-  $("#dlg-settings .cancel").onclick = () => $("#dlg-settings").close();
+  ($("#dlg-settings") as HTMLDialogElement).showModal();
+  $("#dlg-settings .cancel").addEventListener("click", () => ($("#dlg-settings") as HTMLDialogElement).close());
 }
 
-function loadMailTemplate() {
-  const key = $("#set-mail-select").value;
-  $("#set-mail-body").value = db.mails[key] || "";
-}
-
-async function submitSettings(e) {
+async function submitSettings(e: Event): Promise<void> {
   e.preventDefault();
-  const prefs = { formateur: $("#set-formateur").value.trim(), notes: $("#set-notes").checked, marianne: db.prefs.marianne };
+  const prefs: Prefs = {
+    formateur: (($("#set-formateur") as HTMLInputElement).value || "").trim(),
+    notes: ($("#set-notes") as HTMLInputElement).checked,
+    marianne: db.prefs.marianne,
+  };
   if (!prefs.formateur) {
     $("#set-error").textContent = "Merci d'entrer un nom valide pour le formateur.";
     $("#set-error").classList.remove("hidden");
     return;
   }
   await run(invoke("save_prefs", { prefs }));
-  await run(invoke("save_mail", { name: $("#set-mail-select").value, content: $("#set-mail-body").value }));
-  $("#dlg-settings").close();
+  await run(invoke("save_mail", { name: ($("#set-mail-select") as HTMLSelectElement).value, content: ($("#set-mail-body") as HTMLTextAreaElement).value }));
+  ($("#dlg-settings") as HTMLDialogElement).close();
   await refreshFromDb();
   toast("Réglages enregistrés");
 }
 
-async function importCsv() {
-  const path = await invoke("pick_file");
+async function importCsv(): Promise<void> {
+  const path = await invoke<string | null>("pick_file");
   if (!path) return;
-  const n = await run(invoke("import_csv", { path }));
+  const n = await run<number>(invoke("import_csv", { path }));
   await refreshFromDb();
   toast(n === 0 ? "Aucun nouvel enseignant importé" : `${n} enseignant(s) importé(s)`);
 }
 
-function bindEvents() {
+function bindEvents(): void {
   $("#bt-choose").addEventListener("click", async () => {
     try {
-      const info = await invoke("choose_workspace");
+      const info = await invoke<InitInfo>("choose_workspace");
       workspace = info.workspace;
       missingTemplates = info.missing_templates;
       await refreshFromDb();
@@ -405,22 +419,22 @@ function bindEvents() {
   $("#set-mail-select").addEventListener("change", loadMailTemplate);
 
   $("#cards").addEventListener("click", async (e) => {
-    const bt = e.target.closest("button[data-act]");
+    const bt = (e.target as HTMLElement).closest("button[data-act]") as HTMLButtonElement | null;
     if (!bt) return;
-    const peIdx = parseInt(bt.dataset.i, 10);
-    const vIdx = bt.dataset.v !== undefined ? parseInt(bt.dataset.v, 10) : undefined;
+    const peIdx = parseInt(bt.dataset.i!, 10);
+    const vIdx = bt.dataset.v !== undefined ? parseInt(bt.dataset.v, 10) : -1;
     const pe = db.enseignants[peIdx];
     switch (bt.dataset.act) {
       case "visite-new": openVisiteForm(peIdx, -1); break;
       case "visite-annonce": await sendMail(peIdx, -1, "annonce"); break;
-      case "pe-edit": openPeForm(pe, pe.id()); break;
+      case "pe-edit": openPeForm(pe, peIdOf(pe)); break;
       case "pe-delete": {
         const ok = await confirmDlg(
           "Supprimer l'enseignant",
           `Vous êtes sur le point de supprimer l'enseignant ${pe.nom} ${pe.prenom}.\n\nCela va supprimer définitivement tous les documents associés (visites, CR, etc.). Voulez-vous continuer ?`
         );
         if (ok) {
-          await run(invoke("pe_delete", { id: pe.id() }));
+          await run(invoke("pe_delete", { id: peIdOf(pe) }));
           await refreshFromDb();
         }
         break;
@@ -437,7 +451,7 @@ function bindEvents() {
           `Vous êtes sur le point de supprimer la visite ${visiteLabel(v)} du ${v.date} de l'enseignant ${pe.nom} ${pe.prenom}.\n\nCela va supprimer définitivement les documents associés (CR, etc.). Voulez-vous continuer ?`
         );
         if (ok) {
-          await run(invoke("visite_delete", { peId: pe.id(), index: vIdx }));
+          await run(invoke("visite_delete", { peId: peIdOf(pe), index: vIdx }));
           await refreshFromDb();
         }
         break;
@@ -446,9 +460,9 @@ function bindEvents() {
   });
 }
 
-async function main() {
+async function main(): Promise<void> {
   bindEvents();
-  const info = await invoke("init");
+  const info = await invoke<InitInfo>("init");
   workspace = info.workspace;
   missingTemplates = info.missing_templates;
   db = info.db;

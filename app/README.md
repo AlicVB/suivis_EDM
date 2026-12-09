@@ -28,12 +28,12 @@ Le fichier de données est `suivis.json` à la racine du dossier de travail ; le
 
 ## Compilation
 
-Prérequis : [Rust](https://rustup.rs) et les dépendances système Tauri (voir [la documentation Tauri](https://tauri.app/start/prerequisites/)).
+Prérequis : [Rust](https://rustup.rs), [Node.js](https://nodejs.org) et les dépendances système Tauri (voir [la documentation Tauri](https://tauri.app/start/prerequisites/)).
 
 ```bash
 cd app
-npm install          # installe la CLI Tauri (ou utilisez cargo tauri)
-npm run tauri dev    # développement
+npm install          # installe la CLI Tauri, Vite, TypeScript
+npm run tauri dev    # développement (Vite sur http://localhost:1420)
 npm run tauri build  # paquets d'installation
 ```
 
@@ -41,7 +41,10 @@ npm run tauri build  # paquets d'installation
 
 ```
 app/
-  ui/                 interface web (index.html, main.js, style.css)
+  index.html          page de l'interface (racine Vite)
+  src/main.ts         logique de l'interface (TypeScript)
+  src/types.ts        types du modèle de données partagés avec le backend
+  src/style.css       styles
   src-tauri/
     src/main.rs       point d'entrée, enregistrement des commandes
     src/commands.rs   commandes Tauri (CRUD, import, réglages…)
@@ -50,3 +53,5 @@ app/
     src/mail.rs       préparation des mails Thunderbird
     src/legacy.rs     import de .data/suivis.txt et des CSV Grist
 ```
+
+Le frontend est écrit en TypeScript strict et compilé par Vite vers `dist/` (`npm run build` ; lancé automatiquement par la CLI Tauri). Les appels au backend sont typés via `@tauri-apps/api`.
