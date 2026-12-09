@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Suivis EDM</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="onboarding" class="hidden">
+    <div class="onboard-box">
+      <h1>Suivis EDM</h1>
+      <p>Bienvenue ! Cette application remplace le tableau de bord <strong>TABLEAU.odt</strong> (LibreOffice) pour le suivi des enseignants et de leurs visites.</p>
+      <p>Sélectionnez le dossier qui contient votre document <code>TABLEAU.odt</code> et son dossier <code>.data</code>. Les données existantes (<code>.data/suivis.txt</code>) seront importées automatiquement, et les comptes-rendus continueront d'être générés à partir de vos modèles.</p>
+      <button id="bt-choose" class="primary">Choisir le dossier du tableau</button>
+      <p id="onboard-error" class="error hidden"></p>
+    </div>
+  </div>
+
+  <div id="app" class="hidden">
+    <header>
+      <h1>Suivis EDM</h1>
+      <div id="header-info"></div>
+      <div class="header-actions">
+        <button id="bt-import-csv" title="Importer un CSV Grist (Circo, Nom, Prénom, Genre, Mail, Statut, TUTEUR, Lundi, Mardi, Jeudi, Vendredi)">Importer CSV</button>
+        <button id="bt-settings">Réglages</button>
+        <button id="bt-add-pe" class="primary">Ajouter un enseignant</button>
+      </div>
+    </header>
+    <div id="warnings"></div>
+    <main id="cards"></main>
+    <p id="empty" class="empty hidden">Aucun enseignant enregistré. Utilisez « Ajouter un enseignant » ou importez un CSV.</p>
+  </div>
+
+  <dialog id="dlg-pe">
+    <form method="dialog" id="form-pe">
+      <h2 id="pe-title">Ajouter un enseignant</h2>
+      <input type="hidden" id="pe-id" />
+      <div class="grid2">
+        <label>Nom <input id="pe-nom" required /></label>
+        <label>Prénom <input id="pe-prenom" required /></label>
+        <label class="radio">Genre
+          <span><input type="radio" name="pe-genre" id="pe-mme" checked /><label for="pe-mme">Mme</label>
+          <input type="radio" name="pe-genre" id="pe-m" /><label for="pe-m">M.</label></span>
+        </label>
+        <label>Statut
+          <select id="pe-statut">
+            <option>T0</option><option>T1</option><option>CT1</option><option>T2</option>
+          </select>
+        </label>
+        <label>Mail <input id="pe-mail" type="email" required /></label>
+        <label>Circonscription <input id="pe-circo" list="circo-list" required /></label>
+        <datalist id="circo-list"></datalist>
+      </div>
+      <div class="grid4">
+        <label>Lundi <input id="pe-lundi" /></label>
+        <label>Mardi <input id="pe-mardi" /></label>
+        <label>Jeudi <input id="pe-jeudi" /></label>
+        <label>Vendredi <input id="pe-vendredi" /></label>
+      </div>
+      <label>Commentaires (visibles dans la fiche)
+        <textarea id="pe-notes" rows="2"></textarea>
+      </label>
+      <div class="dlg-actions">
+        <button type="button" class="cancel">Annuler</button>
+        <button type="submit" class="primary" id="pe-submit">Ajouter</button>
+      </div>
+      <p class="error hidden" id="pe-error"></p>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-visite">
+    <form method="dialog" id="form-visite">
+      <h2 id="visite-title">Nouvelle visite</h2>
+      <input type="hidden" id="visite-pe" />
+      <input type="hidden" id="visite-index" value="-1" />
+      <div class="grid2">
+        <label>Type
+          <select id="visite-kind">
+            <option value="visite">Visite</option>
+            <option value="rdv">RDV péda</option>
+            <option value="pp">PP</option>
+            <option value="pi">PI</option>
+          </select>
+        </label>
+        <label id="visite-numero-label">Visite n° <input id="visite-numero" /></label>
+        <label>Date <input id="visite-date" type="date" required /></label>
+        <label id="visite-ecole-label">École <input id="visite-ecole" /></label>
+        <label id="visite-classe-label">Classe <input id="visite-classe" /></label>
+        <label id="visite-axe1-label">Axe 1 <input id="visite-axe1" /></label>
+        <label id="visite-axe2-label">Axe 2 <input id="visite-axe2" /></label>
+      </div>
+      <div id="visite-open" class="checks">
+        <label><input type="checkbox" id="visite-open-notes" /> Ouvrir les notes après création</label>
+        <label><input type="checkbox" id="visite-open-cr" /> Ouvrir le CR après création</label>
+      </div>
+      <div class="dlg-actions">
+        <button type="button" class="cancel">Annuler</button>
+        <button type="submit" class="primary">Valider</button>
+      </div>
+      <p class="error hidden" id="visite-error"></p>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-settings">
+    <form method="dialog" id="form-settings">
+      <h2>Réglages</h2>
+      <div class="grid2">
+        <label>Nom du formateur <input id="set-formateur" required /></label>
+        <label class="checkline"><input type="checkbox" id="set-notes" /> Créer un document de prise de notes pour chaque visite</label>
+      </div>
+      <h3>Modèles de mails</h3>
+      <label>Modèle
+        <select id="set-mail-select">
+          <option value="mail_cr">mail_cr (envoi du compte-rendu)</option>
+          <option value="mail_annonce">mail_annonce (annonce d'une visite)</option>
+          <option value="mail_annonce_0">mail_annonce_0 (première visite)</option>
+        </select>
+      </label>
+      <textarea id="set-mail-body" rows="10" spellcheck="false"></textarea>
+      <p class="hint">Variables : XX_genre, XX_prenom, XX_nom, XX_statut, XX_mail, XX_circo, XX_formateur, XX_visite_numero, XX_visite_date, XX_visite_ecole, XX_visite_classe, XX_visite_axe1…XX_visite_axe4, XX_objet=…, XX_joindre_cr, XX_joindre_contrat, XX_joindre_attendus</p>
+      <div class="dlg-actions">
+        <button type="button" class="cancel">Fermer</button>
+        <button type="submit" class="primary">Enregistrer</button>
+      </div>
+      <p class="error hidden" id="set-error"></p>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-confirm">
+    <form method="dialog">
+      <h2 id="confirm-title">Confirmation</h2>
+      <p id="confirm-text"></p>
+      <div class="dlg-actions">
+        <button type="button" class="cancel" id="confirm-no">Annuler</button>
+        <button type="submit" class="danger" id="confirm-yes">Confirmer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-pdf">
+    <form method="dialog">
+      <h2>PDF du compte-rendu</h2>
+      <p>Le PDF du CR semble absent ou non à jour par rapport au CR (modifié après l'export PDF).</p>
+      <p class="hint" id="pdf-path"></p>
+      <div class="dlg-actions">
+        <button type="button" class="cancel" id="pdf-cancel">Annuler</button>
+        <button type="button" id="pdf-open">Ouvrir le PDF</button>
+        <button type="submit" class="primary" id="pdf-force">Envoyer quand même</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="hidden"></div>
+  <script src="main.js"></script>
+</body>
+</html>
