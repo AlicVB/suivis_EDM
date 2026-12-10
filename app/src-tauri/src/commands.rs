@@ -153,6 +153,11 @@ fn with_ws<T>(state: &AppState, f: impl FnOnce(&PathBuf) -> Result<T, String>) -
 
 #[tauri::command]
 pub fn init(state: tauri::State<AppState>, app: AppHandle) -> Result<InitInfo, String> {
+    // on supprime tous les fichiers temporaires existants
+    let tmp_dir = std::env::temp_dir().join("aa_suivis");
+    let _ = std::fs::remove_dir_all(tmp_dir);
+
+    // on charge l'espace de travail
     if let Some(ws) = read_workspace_setting(&app) {
         if ws.exists() {
             let db = load_db(&ws)?;

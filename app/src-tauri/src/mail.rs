@@ -162,7 +162,7 @@ pub fn prepare(
         "to={},subject='{}',message='{}',attachment='{}'",
         pe.mail,
         objet,
-        file_url(&tmp),
+        tmp.display(),
         attach
     );
 
@@ -172,8 +172,6 @@ pub fn prepare(
         .arg(&compose)
         .spawn()
         .map_err(|e| format!("Impossible de lancer Thunderbird : {}. Vérifiez qu'il est installé.", e))?;
-
-    let _ = std::fs::remove_file(&tmp);
 
     Ok(MailOutcome {
         status: "sent".to_string(),
