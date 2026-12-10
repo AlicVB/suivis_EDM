@@ -32,15 +32,6 @@ fn pdf_outdated(odt: &Path, pdf: &Path) -> bool {
     o > p + std::time::Duration::from_secs(90)
 }
 
-fn file_url(p: &Path) -> String {
-    let s = p.to_string_lossy().replace('\\', "/");
-    if s.starts_with('/') {
-        format!("file://{}", s)
-    } else {
-        format!("file:///{}", s)
-    }
-}
-
 fn find_thunderbird() -> String {
     for p in [
         "C:\\Program Files\\Mozilla Thunderbird\\thunderbird.exe",
